@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Súper Penales Online</title>
+<style>
+:root{color-scheme:dark;--bg:#071b2c;--panel:#102d43;--green:#20c878;--muted:#a9c2d3}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#061522,#0d3450);font-family:system-ui,Arial;color:#fff;min-height:100vh}
+main{max-width:760px;margin:auto;padding:18px}.brand{text-align:center;margin:8px 0 18px}.brand h1{font-size:clamp(30px,7vw,48px);margin:0;color:#72f0ae;text-shadow:0 3px 0 #075333}.brand p{margin:4px;color:var(--muted)}
+.card{background:#102d43;border:1px solid #28506a;border-radius:18px;padding:16px;margin:12px 0;box-shadow:0 10px 30px #0004}
+h2{font-size:20px;margin:0 0 12px}.row{display:flex;gap:9px;flex-wrap:wrap}.row>*{flex:1}
+button,input{font:inherit;border-radius:12px;padding:13px;border:0}button{background:var(--green);color:#06291a;font-weight:800;cursor:pointer}button.secondary{background:#214b65;color:white}button:disabled{opacity:.45;cursor:not-allowed}
+input{min-width:0;background:#061b2b;color:white;border:1px solid #42677d;width:100%;text-transform:uppercase}
+.status{color:#bfe8d1;font-size:14px;min-height:22px}.code{font-size:clamp(24px,6vw,36px);letter-spacing:3px;font-weight:900;color:#9df4bf;text-align:center;overflow-wrap:anywhere}
+.score{display:flex;justify-content:space-around;text-align:center}.score strong{font-size:34px;display:block}.score small{color:var(--muted)}
+.goal{background:linear-gradient(#b9e5ff,#7fc7ed);border:8px solid #eee;border-bottom:14px solid #eee;border-radius:12px 12px 4px 4px;padding:8px;display:grid;grid-template-columns:repeat(3,1fr);gap:5px;max-width:510px;margin:10px auto;aspect-ratio:1.55}
+.zone{border:1px solid #ffffff99;background:#ffffff25;border-radius:7px;color:#103047;font-weight:900;font-size:clamp(12px,3vw,18px);padding:4px;min-height:45px}
+.zone:active{background:#fff9}.hidden{display:none!important}.tiny{font-size:12px;color:var(--muted);line-height:1.45}
+.pill{display:inline-block;background:#1b4964;padding:5px 10px;border-radius:99px;font-size:12px;color:#cde8f7}
+.ball{font-size:38px;text-align:center;min-height:48px}
+</style>
+</head>
+<body>
+<main>
+<header class="brand"><h1>🥅 SÚPER PENALES</h1><p>¡Desafía a tus amigos online!</p></header>
+<section class="card" id="lobby">
+  <h2>Conectarse con un amigo</h2>
+  <p class="tiny">Un jugador crea la sala y comparte su código. El otro lo escribe para entrar.</p>
+  <div class="row"><button id="createBtn">Crear sala</button><button class="secondary" id="joinToggle">Unirme a una sala</button></div>
+  <div id="joinArea" class="hidden" style="margin-top:12px"><input id="roomInput" maxlength="11" placeholder="PEGA EL CÓDIGO DEL AMIGO"><button id="joinBtn" style="width:100%;margin-top:8px">Conectar</button></div>
+  <div id="roomArea" class="hidden" style="margin-top:16px"><div class="tiny" style="text-align:center">TU CÓDIGO DE SALA</div><div class="code" id="roomCode">...</div><button class="secondary" id="copyBtn" style="width:100%">Copiar código</button></div>
+  <p class="status" id="status">Desconectado.</p>
+</section>
+<section class="card hidden" id="playCard">
+  <div class="score">
+    <div><small id="nameA">Jugador 1</small><strong id="scoreA">0</strong><small>Goles</small><div class="tiny">Atajadas: <b id="savesA">0</b></div></div>
+    <div><small>MARCADOR</small><strong>:</strong></div>
+    <div><small id="nameB">Jugador 2</small><strong id="scoreB">0</strong><small>Goles</small><div class="tiny">Atajadas: <b id="savesB">0</b></div></div>
+  </div>
+  <p style="text-align:center"><span class="pill" id="rolePill">Esperando...</span></p>
+  <h2 id="turnTitle" style="text-align:center">Esperando al rival</h2>
+  <p class="tiny" id="instruction" style="text-align:center">Cuando ambos estén conectados, comenzará el partido.</p>
+  <div class="ball" id="ball">⚽</div><div class="goal" id="goal"></div>
+  <p id="result" style="text-align:center;font-weight:900;min-height:28px"></p>
+  <button class="secondary" id="resetBtn" style="width:100%">Reiniciar partido</button>
+</section>
+<section class="card"><h2>Cómo funciona</h2><p class="tiny">Si haces gol, cambian los roles. Si el arquero ataja, sigue atajando y el mismo jugador vuelve a tirar. Se cuentan por separado los goles y las atajadas de cada jugador. El arquero tiene 1,5 segundos para elegir una zona.</p></section>
+</main>
+<script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const labels=['Arriba izquierda','Arriba centro','Arriba derecha','Centro izquierda','Centro','Centro derecha','Abajo izquierda','Abajo centro','Abajo derecha'];
+let peer=null,conn=null,isHost=false,localSide='A',timer=null,pendingShot=null,keeperChosen=false,roomCode='';
+let state={connected:false,turn:'A',scoreA:0,scoreB:0,savesA:0,savesB:0,round:0,waiting:false};
+function status(t){$('status').textContent=t}
+function makeRoomCode(){const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let out='';for(let i=0;i<9;i++)out+=chars[Math.floor(Math.random()*chars.length)];return out;}
+function send(type,data={}){if(conn&&conn.open)conn.send({type,...data})}
+function snapshot(){return {turn:state.turn,scoreA:state.scoreA,scoreB:state.scoreB,savesA:state.savesA,savesB:state.savesB,round:state.round,waiting:state.waiting}}
+function applySnapshot(s){
+ state.turn=s.turn;state.scoreA=s.scoreA;state.scoreB=s.scoreB;state.savesA=s.savesA||0;state.savesB=s.savesB||0;state.round=s.round;state.waiting=s.waiting;
+ render();
+}
+function render(){
+ $('playCard').classList.toggle('hidden',!state.connected);
+ $('scoreA').textContent=state.scoreA;$('scoreB').textContent=state.scoreB;
+ $('savesA').textContent=state.savesA;$('savesB').textContent=state.savesB;
+ $('nameA').textContent=localSide==='A'?'Tú':'Rival';
+ $('nameB').textContent=localSide==='B'?'Tú':'Rival';
+ const shooter=state.turn===localSide;
+ $('rolePill').textContent=shooter?'TE TOCA TIRAR':'TE TOCA ATAJAR';
+ $('turnTitle').textContent=state.waiting?(shooter?'Esperando la atajada…':'¡Elige dónde lanzarte!'):(shooter?'¡Te toca patear!':'Prepárate para atajar');
+ $('instruction').textContent=state.waiting?(shooter?'Tu rival está eligiendo dónde lanzarse.':'Toca una de las 9 zonas antes de que pasen 1,5 segundos.'):(shooter?'Toca una zona del arco para tirar.':'Espera el tiro de tu rival.');
+}
+function buildZones(){
+ const g=$('goal');g.innerHTML='';
+ for(let i=0;i<9;i++){
+  const b=document.createElement('button');b.className='zone';b.textContent=i+1;b.title=labels[i];
+  const canShoot=state.connected&&!state.waiting&&state.turn===localSide;
+  const canSave=state.connected&&state.waiting&&state.turn!==localSide;
+  b.disabled=!(canShoot||canSave);
+  b.onclick=()=>choose(i);g.appendChild(b);
+ }
+}
+function refresh(){render();buildZones()}
+function choose(i){
+ if(!state.connected)return;
+ if(!state.waiting&&state.turn===localSide){
+  state.waiting=true;pendingShot=i;keeperChosen=false;
+  if(isHost){startHostTimer();send('shot',{zone:i,round:state.round});}
+  else {send('shot',{zone:i,round:state.round});}
+  refresh();
+ }else if(state.waiting&&state.turn!==localSide){
+  if(isHost){if(!keeperChosen){keeperChosen=true;finishRound(i);}}
+  else {send('save',{zone:i,round:state.round});state.waiting=false;refresh();$('instruction').textContent='¡Atajada enviada! Esperando resultado…';}
+ }
+}
+function startHostTimer(){
+ if(timer)clearTimeout(timer);
+ timer=setTimeout(()=>finishRound(null),1500);
+}
+function finishRound(saveZone){
+ if(!isHost||!state.waiting||pendingShot===null)return;
+ if(timer)clearTimeout(timer);timer=null;
+ const saved=saveZone!==null&&saveZone===pendingShot;
+ const shooter=state.turn;
+ const keeper=shooter==='A'?'B':'A';
+ if(saved){if(keeper==='A')state.savesA++;else state.savesB++;}
+ else {if(shooter==='A')state.scoreA++;else state.scoreB++;}
+ state.round++;state.waiting=false;
+ // Gol: cambian los roles. Atajada: el mismo arquero sigue y el tirador repite.
+ state.turn=saved?shooter:keeper;
+ $('result').textContent=saved?'¡ATAJADÓN!':'¡GOOOL!';
+ $('ball').textContent=saved?'🧤⚽':'⚽🥅';
+ pendingShot=null;keeperChosen=false;
+ send('roundResult',{...snapshot(),saved});
+ refresh();
+}
+function onMessage(m){
+ if(!m||!m.type)return;
+ if(m.type==='hello'){
+  state.connected=true;status('¡Conectado! Sala lista.');send('welcome',{...snapshot()});refresh();
+ }
+ if(m.type==='welcome'){
+  state.connected=true;applySnapshot(m);status('¡Tu amigo se conectó!');buildZones();
+ }
+ if(m.type==='shot'&&isHost){
+  if(!state.connected||state.waiting||m.round!==state.round||m.zone<0||m.zone>8)return;
+  pendingShot=m.zone;keeperChosen=false;state.waiting=true;startHostTimer();refresh();
+ }
+ if(m.type==='shot'&&!isHost){
+  if(m.round!==state.round)return;
+  pendingShot=m.zone;state.waiting=true;refresh();
+ }
+ if(m.type==='save'&&isHost){
+  if(state.waiting&&m.round===state.round&&!keeperChosen){keeperChosen=true;finishRound(m.zone);}
+ }
+ if(m.type==='roundResult'&&!isHost){
+  pendingShot=null;applySnapshot(m);$('result').textContent=m.saved?'¡ATAJADÓN!':'¡GOOOL!';$('ball').textContent=m.saved?'🧤⚽':'⚽🥅';buildZones();
+ }
+ if(m.type==='resetRequest'&&isHost){
+  if(timer)clearTimeout(timer);timer=null;pendingShot=null;keeperChosen=false;
+  state={connected:true,turn:'A',scoreA:0,scoreB:0,savesA:0,savesB:0,round:0,waiting:false};refresh();$('result').textContent='';send('reset');
+ }
+ if(m.type==='reset'){
+  if(timer)clearTimeout(timer);timer=null;pendingShot=null;keeperChosen=false;
+  state={connected:true,turn:'A',scoreA:0,scoreB:0,savesA:0,savesB:0,round:0,waiting:false};refresh();$('result').textContent='';
+ }
+}
+function attach(c){
+ conn=c;
+ c.on('open',()=>{status('Conexión establecida.');send('hello');$('lobby').classList.add('hidden');state.connected=true;refresh()});
+ c.on('data',onMessage);
+ c.on('close',()=>{status('El otro jugador se desconectó.');state.connected=false;state.waiting=false;refresh()});
+ c.on('error',e=>status('Error de conexión: '+e.type));
+}
+$('createBtn').onclick=()=>{
+ if(!window.Peer){status('No se pudo cargar PeerJS. Comprueba internet y recarga.');return}
+ isHost=true;localSide='A';status('Creando sala…');
+ roomCode=makeRoomCode();peer=new Peer(roomCode,{debug:1});
+ peer.on('open',id=>{$('roomArea').classList.remove('hidden');$('roomCode').textContent=id;status('Sala creada. Comparte el código de 9 caracteres con tu amigo.')});
+ peer.on('connection',c=>{if(conn){c.close();return}attach(c)});
+ peer.on('error',e=>{if(e.type==='unavailable-id'){status('Ese código ya está ocupado. Pulsa “Crear sala” otra vez para generar otro.');}else status('No se pudo crear la sala: '+e.type)});
+};
+$('joinToggle').onclick=()=>$('joinArea').classList.toggle('hidden');
+$('joinBtn').onclick=()=>{
+ const id=$('roomInput').value.trim().toUpperCase();if(!/^[A-Z0-9]{7,11}$/.test(id)){status('El código debe tener entre 7 y 11 letras o números.');return}
+ if(!window.Peer){status('No se pudo cargar PeerJS. Comprueba internet y recarga.');return}
+ isHost=false;localSide='B';status('Conectando con la sala…');
+ peer=new Peer(undefined,{debug:1});
+ peer.on('open',()=>{conn=peer.connect(id,{reliable:true});attach(conn)});
+ peer.on('error',e=>status('No se pudo conectar: '+e.type+'. Revisa el código.'));
+};
+$('copyBtn').onclick=async()=>{try{await navigator.clipboard.writeText($('roomCode').textContent);status('Código copiado.')}catch(e){status('Selecciona y copia el código manualmente.')}};
+$('resetBtn').onclick=()=>{
+ if(isHost){if(timer)clearTimeout(timer);timer=null;pendingShot=null;keeperChosen=false;state={connected:true,turn:'A',scoreA:0,scoreB:0,savesA:0,savesB:0,round:0,waiting:false};refresh();$('result').textContent='';send('reset');}
+ else {send('resetRequest');}
+};
+buildZones();
+})();
+</script>
+</body></html>
